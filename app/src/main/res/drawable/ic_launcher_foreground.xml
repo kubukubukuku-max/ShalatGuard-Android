@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Warm cream shield arch -->
+    <path
+        android:fillColor="#FAF6F0"
+        android:pathData="M54,24 C40,24 31,34 31,47 L31,64 C31,74 41,82 54,85 C67,82 77,74 77,64 L77,47 C77,34 68,24 54,24 Z" />
+    <!-- Inner teak crescent -->
+    <path
+        android:fillColor="#7C5836"
+        android:pathData="M56.5,37 C48.2,37 41.5,43.7 41.5,52 C41.5,60.3 48.2,67 56.5,67 C60,67 63.2,65.8 65.7,63.8 C64.6,64.1 63.5,64.2 62.3,64.2 C55.4,64.2 49.8,58.6 49.8,51.7 C49.8,45 55.1,39.5 61.8,39.2 C60.2,37.8 58.4,37 56.5,37 Z" />
+    <!-- Olive accent star -->
+    <path
+        android:fillColor="#4F6F52"
+        android:pathData="M62.5,43.5 L63.7,46.2 L66.6,46.6 L64.5,48.6 L65,51.5 L62.5,50.1 L60,51.5 L60.5,48.6 L58.4,46.6 L61.3,46.2 Z" />
+</vector>

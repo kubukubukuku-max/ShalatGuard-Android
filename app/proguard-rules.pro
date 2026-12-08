@@ -1,0 +1,3 @@
+-keep class com.kubukubukuku.shalatguard.receiver.** { *; }
+-keep class com.kubukubukuku.shalatguard.service.** { *; }
+-keep class com.kubukubukuku.shalatguard.updater.** { *; }

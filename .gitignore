@@ -1,0 +1,17 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+*.jks
+*.keystore
+!gradle/wrapper/gradle-wrapper.jar
+/.build-toolchain/
+/keystore-backup/
+/release/
+/publish-to-github.ps1
