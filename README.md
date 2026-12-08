@@ -1,4 +1,4 @@
-# ShalatGuard (v1.0.0)
+# ShalatGuard (v1.0.1)
 
 Aplikasi Android native (`com.kubukubukuku.shalatguard`) berbasis Kotlin, Jetpack Compose (Material 3), dan Gradle Kotlin DSL yang otomatis memblokir layar HP/tablet saat masuk waktu shalat agar pengguna fokus beribadah — **aman dan kompatibel dengan aplikasi mobile banking**.
 
@@ -19,7 +19,8 @@ Aplikasi Android native (`com.kubukubukuku.shalatguard`) berbasis Kotlin, Jetpac
 - **Penjadwalan Anti-Doze & Panduan Baterai OEM**
   - `AlarmManager.setAlarmClock()`, `WakeLock` singkat 10 detik di `PrayerAlarmReceiver`, `BootReceiver`, pengecekan status *Ignore Battery Optimization*, dan panduan khusus Xiaomi/OPPO/Realme/Vivo/Samsung.
 - **Layar Blokir Anti-Freeze & Aman untuk Mobile Banking**
-  - `WindowManager` (`TYPE_APPLICATION_OVERLAY`) berbasis native Android Views, **tanpa `AccessibilityService`**, **tanpa `FLAG_KEEP_SCREEN_ON`**, menahan `KEYCODE_BACK`, dan mendukung dialog **Akses Darurat** dengan alasan singkat.
+  - `WindowManager` (`TYPE_APPLICATION_OVERLAY`) berbasis native Android Views, **tanpa `AccessibilityService`**, **tanpa `FLAG_KEEP_SCREEN_ON`**, menahan `KEYCODE_BACK`, serta mendukung dialog **Akses Darurat** dengan alasan singkat.
+  - Saat layar blokir aktif, aplikasi yang sedang terbuka di latar belakang otomatis dipindahkan ke **Home Screen** (`Intent.CATEGORY_HOME`) dan pemutaran media aktif dijeda agar aplikasi media sosial/video berhenti sepenuhnya.
 - **Manajemen Izin Otomatis (`ON_RESUME`) & Cek Pembaruan**
   - Status izin otomatis diperbarui 300ms saat kembali dari Pengaturan Android.
   - Fitur **Cek Pembaruan** terhubung ke `repos/kubukubukuku-max/ShalatGuard-Android/releases/latest` dan memasang APK via `FileProvider`.

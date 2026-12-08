@@ -1,11 +1,14 @@
 package com.kubukubukuku.shalatguard.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -285,6 +288,7 @@ class BlockOverlayManager(
         rootView = root
         isSessionActive = true
         registerAudioModeListenerIfSupported()
+        sendUnderlyingAppToHomeScreen()
         syncAttachmentWithCallOrPause(System.currentTimeMillis())
 
         mainHandler.removeCallbacks(tickRunnable)
@@ -390,6 +394,43 @@ class BlockOverlayManager(
             "Saatnya $prayerName"
         } else {
             "Saatnya Shalat $prayerName"
+        }
+    }
+
+    private fun sendUnderlyingAppToHomeScreen() {
+        if (isCallModeActive()) return
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching {
+            context.startActivity(homeIntent)
+        }
+        mainHandler.postDelayed({
+            if (isSessionActive && !isCallModeActive()) {
+                pauseActiveMediaIfPlaying()
+            }
+        }, 400L)
+    }
+
+    private fun pauseActiveMediaIfPlaying() {
+        val manager = audioManager ?: return
+        if (!manager.isMusicActive) return
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener { }
+                .build()
+            val result = manager.requestAudioFocus(focusRequest)
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                mainHandler.postDelayed({
+                    runCatching { manager.abandonAudioFocusRequest(focusRequest) }
+                }, 600L)
+            }
         }
     }
 
