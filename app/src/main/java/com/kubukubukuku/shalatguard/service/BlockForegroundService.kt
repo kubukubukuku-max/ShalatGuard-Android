@@ -37,8 +37,10 @@ class BlockForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var overlayManager: BlockOverlayManager? = null
-    private var currentSessionKey: String = ""
     private var isTestSession: Boolean = false
+    private var activeAutoDndEnabled: Boolean = false
+    private var activeNotifTitle: String = ""
+    private var activeNotifBody: String = ""
     private var screenOnReceiverRegistered = false
 
     private val screenOnReceiver = object : BroadcastReceiver() {
@@ -73,11 +75,13 @@ class BlockForegroundService : Service() {
 
             ACTION_START_TEST_BLOCK -> {
                 isTestSession = true
-                currentSessionKey = ""
+                activeAutoDndEnabled = false
+                activeNotifTitle = "ShalatGuard • Mode Uji Coba"
+                activeNotifBody = "Layar blokir aktif selama 30 detik."
                 val endTimeMillis = System.currentTimeMillis() + TEST_DURATION_MILLIS
                 startForegroundCompat(
-                    title = "ShalatGuard • Mode Uji Coba",
-                    body = "Layar blokir aktif selama 30 detik.",
+                    title = activeNotifTitle,
+                    body = activeNotifBody,
                 )
                 serviceScope.launch {
                     val settings = SettingsRepository.getInstance(applicationContext).getSettingsSnapshot()
@@ -97,7 +101,6 @@ class BlockForegroundService : Service() {
                 isTestSession = false
                 val prayerName = intent?.getStringExtra(AlarmScheduler.EXTRA_PRAYER_NAME) ?: "Shalat"
                 val durationMinutes = intent?.getIntExtra(AlarmScheduler.EXTRA_DURATION_MINUTES, 15) ?: 15
-                currentSessionKey = intent?.getStringExtra(AlarmScheduler.EXTRA_SESSION_KEY) ?: ""
                 val adhanMillis = intent?.getLongExtra(
                     AlarmScheduler.EXTRA_ADHAN_TIME_MILLIS,
                     System.currentTimeMillis(),
@@ -117,15 +120,19 @@ class BlockForegroundService : Service() {
                 } else {
                     "Waktu Shalat $prayerName"
                 }
+                val notifBody = "Mode fokus ibadah aktif (Azan $adhanTimeText)."
+                activeNotifTitle = notifTitle
+                activeNotifBody = notifBody
 
                 startForegroundCompat(
                     title = notifTitle,
-                    body = "Mode fokus ibadah aktif (Azan $adhanTimeText).",
+                    body = notifBody,
                 )
 
                 // Chain-schedule next prayer, activate Auto-DND if enabled, and show overlay
                 serviceScope.launch {
                     val settings = SettingsRepository.getInstance(applicationContext).getSettingsSnapshot()
+                    activeAutoDndEnabled = settings.autoDndEnabled
                     AlarmScheduler.scheduleNextPrayer(applicationContext, settings)
 
                     if (endTimeMillis <= System.currentTimeMillis()) {
@@ -175,16 +182,29 @@ class BlockForegroundService : Service() {
             onTimerFinished = {
                 stopBlockAndSelf()
             },
-            onEmergencyUnlock = { _ ->
-                if (!isTestSession && currentSessionKey.isNotEmpty()) {
-                    val keyToDismiss = currentSessionKey
-                    serviceScope.launch {
-                        SettingsRepository.getInstance(applicationContext)
-                            .setLastDismissedSessionKey(keyToDismiss)
-                        AlarmScheduler.scheduleNextPrayer(applicationContext)
-                    }
+            onEmergencyPauseStarted = { _, durationMinutes, resumeAtMillis ->
+                DndController.restoreAfterBlock(applicationContext)
+                val resumeTimeText = Instant.ofEpochMilli(resumeAtMillis)
+                    .atZone(ZoneId.systemDefault())
+                    .format(TIME_FORMATTER)
+                val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notifManager.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(
+                        title = "Jeda Darurat ($durationMinutes Menit)",
+                        body = "Layar akan terkunci kembali pukul $resumeTimeText.",
+                    ),
+                )
+            },
+            onEmergencyPauseEnded = {
+                if (!isTestSession) {
+                    DndController.activateForBlock(applicationContext, activeAutoDndEnabled)
                 }
-                stopBlockAndSelf()
+                val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notifManager.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(activeNotifTitle, activeNotifBody),
+                )
             },
         )
         overlayManager = manager

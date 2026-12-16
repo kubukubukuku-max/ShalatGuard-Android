@@ -311,13 +311,13 @@ private fun FocusAndComfortCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Pengecualian Panggilan & Alarm",
+                        text = "Pengecualian Panggilan Masuk",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Otomatis jeda layar saat ada telepon masuk/VoIP serta sediakan tombol Jeda 1 Menit untuk mematikan alarm Subuh.",
+                        text = "Otomatis jeda layar sementara saat ada telepon/VoIP masuk agar panggilan penting tetap dapat diangkat.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

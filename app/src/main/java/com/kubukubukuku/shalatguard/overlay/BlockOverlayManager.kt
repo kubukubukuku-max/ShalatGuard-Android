@@ -13,7 +13,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -30,6 +32,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.kubukubukuku.shalatguard.R
+import com.kubukubukuku.shalatguard.domain.EmergencyReasonValidator
 import java.util.Locale
 
 /**
@@ -42,7 +45,8 @@ import java.util.Locale
 class BlockOverlayManager(
     private val context: Context,
     private val onTimerFinished: () -> Unit,
-    private val onEmergencyUnlock: (reason: String) -> Unit,
+    private val onEmergencyPauseStarted: (reason: String, durationMinutes: Int, resumeAtMillis: Long) -> Unit,
+    private val onEmergencyPauseEnded: () -> Unit,
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -50,13 +54,15 @@ class BlockOverlayManager(
 
     private var rootView: InterceptBackFrameLayout? = null
     private var countdownTextView: TextView? = null
-    private var shortPauseButton: Button? = null
+    private var emergencyButton: Button? = null
+    private var emergencyUsedStatusView: TextView? = null
     private var endTimeMillis: Long = 0L
     private var isSessionActive = false
     private var isViewAttachedToWindow = false
     private var allowCallAndAlarmBypass = true
-    private var temporaryPauseUntilMillis = 0L
-    private var hasUsedShortPause = false
+    private var hasUsedEmergencyPause = false
+    private var isInEmergencyPause = false
+    private var emergencyPauseUntilMillis = 0L
     private var audioModeListener: Any? = null
 
     private val tickRunnable = object : Runnable {
@@ -69,6 +75,14 @@ class BlockOverlayManager(
                 dismiss()
                 onTimerFinished()
                 return
+            }
+
+            if (isInEmergencyPause && now >= emergencyPauseUntilMillis) {
+                isInEmergencyPause = false
+                emergencyButton?.visibility = View.GONE
+                emergencyUsedStatusView?.visibility = View.VISIBLE
+                onEmergencyPauseEnded()
+                sendUnderlyingAppToHomeScreen()
             }
 
             countdownTextView?.text = formatDuration(remainingMs)
@@ -86,8 +100,9 @@ class BlockOverlayManager(
     ) {
         this.endTimeMillis = endTimeMillis
         this.allowCallAndAlarmBypass = allowCallAndAlarmBypass
-        this.temporaryPauseUntilMillis = 0L
-        this.hasUsedShortPause = false
+        this.hasUsedEmergencyPause = false
+        this.isInEmergencyPause = false
+        this.emergencyPauseUntilMillis = 0L
         dismissInternal()
 
         val palette = resolvePalette()
@@ -228,31 +243,7 @@ class BlockOverlayManager(
             root.requestFocus()
         }
 
-        val pauseBtn = Button(context).apply {
-            text = "Jeda 1 Menit (Angkat Telepon / Matikan Alarm)"
-            isAllCaps = false
-            setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            background = roundedRect(palette.surfaceCard, dp(16), palette.border)
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            visibility = if (allowCallAndAlarmBypass) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                topMargin = dp(22)
-            }
-            setOnClickListener {
-                hasUsedShortPause = true
-                visibility = View.GONE
-                temporaryPauseUntilMillis = System.currentTimeMillis() + SHORT_PAUSE_MILLIS
-                refreshTickNow()
-            }
-        }
-        shortPauseButton = pauseBtn
-
-        val emergencyButton = Button(context).apply {
+        val emergencyBtn = Button(context).apply {
             text = "Akses Darurat"
             isAllCaps = false
             setTextColor(palette.dangerText)
@@ -264,20 +255,41 @@ class BlockOverlayManager(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = if (allowCallAndAlarmBypass) dp(12) else dp(28)
+                topMargin = dp(28)
             }
             setOnClickListener {
-                emergencyOverlay.visibility = View.VISIBLE
+                if (!hasUsedEmergencyPause) {
+                    emergencyOverlay.visibility = View.VISIBLE
+                }
             }
         }
+        emergencyButton = emergencyBtn
+
+        val statusView = TextView(context).apply {
+            text = "Akses darurat (1x) sudah digunakan pada sesi ini. Layar terbuka otomatis saat waktu selesai."
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = roundedRect(palette.surfaceCard, dp(14), palette.border)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(24)
+            }
+        }
+        emergencyUsedStatusView = statusView
 
         contentColumn.addView(badgeText)
         contentColumn.addView(iconBadge)
         contentColumn.addView(titleView)
         contentColumn.addView(subtitleView)
         contentColumn.addView(timerCard)
-        contentColumn.addView(pauseBtn)
-        contentColumn.addView(emergencyButton)
+        contentColumn.addView(emergencyBtn)
+        contentColumn.addView(statusView)
 
         outerCenter.addView(contentColumn)
         mainScroll.addView(outerCenter)
@@ -309,22 +321,28 @@ class BlockOverlayManager(
         mainHandler.removeCallbacks(tickRunnable)
         unregisterAudioModeListenerIfSupported()
         isSessionActive = false
+        isInEmergencyPause = false
+        emergencyPauseUntilMillis = 0L
+        hasUsedEmergencyPause = false
         countdownTextView = null
-        shortPauseButton = null
+        emergencyButton = null
+        emergencyUsedStatusView = null
         detachViewSafely()
         rootView = null
     }
 
     private fun syncAttachmentWithCallOrPause(nowMillis: Long) {
         if (!isSessionActive) return
-        val shouldSuspend = isCallModeActive() || (nowMillis < temporaryPauseUntilMillis)
+        val inEmergencyPause = isInEmergencyPause && (nowMillis < emergencyPauseUntilMillis)
+        val shouldSuspend = isCallModeActive() || inEmergencyPause
         if (shouldSuspend) {
             if (isViewAttachedToWindow) {
                 detachViewSafely()
             }
         } else {
-            if (hasUsedShortPause) {
-                shortPauseButton?.visibility = View.GONE
+            if (hasUsedEmergencyPause) {
+                emergencyButton?.visibility = View.GONE
+                emergencyUsedStatusView?.visibility = View.VISIBLE
             }
             if (!isViewAttachedToWindow) {
                 attachViewSafely()
@@ -450,6 +468,16 @@ class BlockOverlayManager(
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
 
+        val dialogScroll = ScrollView(context).apply {
+            isFillViewport = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        val dialogCenter = FrameLayout(context)
+
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedRect(palette.dialogSurface, dp(24), palette.border)
@@ -463,16 +491,17 @@ class BlockOverlayManager(
         }
 
         val headerTitle = TextView(context).apply {
-            text = "Konfirmasi Akses Darurat"
+            text = "Akses Darurat (Sementara)"
             setTextColor(palette.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.DEFAULT_BOLD
         }
 
         val headerBody = TextView(context).apply {
-            text = "Pilih atau tulis alasan singkat untuk membuka kunci layar lebih awal:"
+            text = "Layar akan otomatis terkunci kembali setelah jeda darurat selesai (maks. 1x per sesi)."
             setTextColor(palette.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(dp(3).toFloat(), 1f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -481,53 +510,69 @@ class BlockOverlayManager(
             }
         }
 
-        var selectedQuickReason = ""
-        val quickButtons = mutableListOf<Button>()
+        val errorLabel = TextView(context).apply {
+            setTextColor(palette.dangerText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        val counterLabel = TextView(context).apply {
+            text = "0 / ${EmergencyReasonValidator.MIN_LENGTH} karakter"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(6)
+            }
+        }
 
         val reasonInput = EditText(context).apply {
-            hint = "Atau tulis alasan singkat (min. 3 huruf)..."
+            hint = "Tulis alasan darurat yang jelas (min. ${EmergencyReasonValidator.MIN_LENGTH} karakter)..."
             setHintTextColor(palette.textSecondary)
             setTextColor(palette.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            maxLines = 2
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 3
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = roundedRect(palette.surfaceCard, dp(12), palette.border)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(12)
+                topMargin = dp(14)
             }
-        }
-
-        val errorLabel = TextView(context).apply {
-            text = "Pilih salah satu alasan atau isi minimal 3 karakter."
-            setTextColor(palette.dangerText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                topMargin = dp(8)
-            }
-        }
-
-        fun updateQuickButtonStyles() {
-            quickButtons.forEach { btn ->
-                val isSelected = btn.text.toString() == selectedQuickReason
-                btn.background = if (isSelected) {
-                    roundedRect(palette.accent, dp(12))
-                } else {
-                    roundedRect(palette.surfaceCard, dp(12), palette.border)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    val normalizedLen = (s?.toString() ?: "")
+                        .trim()
+                        .replace(Regex("\\s+"), " ")
+                        .length
+                    counterLabel.text = "$normalizedLen / ${EmergencyReasonValidator.MIN_LENGTH} karakter"
+                    errorLabel.visibility = View.GONE
                 }
-                btn.setTextColor(if (isSelected) palette.accentOn else palette.textPrimary)
-            }
+            })
         }
 
-        val reasonsContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+        val durationLabel = TextView(context).apply {
+            text = "Pilih durasi jeda darurat (wajib dipilih):"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -536,36 +581,57 @@ class BlockOverlayManager(
             }
         }
 
-        val presets = listOf(
-            "Panggilan / urusan mendesak",
-            "Sudah selesai shalat",
-            "Kondisi darurat keluarga/kerja",
-            "Sedang udzur syar'i",
-        )
+        var selectedDurationMinutes: Int? = null
+        val durationButtons = mutableListOf<Pair<Int, Button>>()
 
-        presets.forEach { label ->
-            val quickBtn = Button(context).apply {
-                text = label
+        fun updateDurationPillStyles() {
+            durationButtons.forEach { (minutes, btn) ->
+                val isSelected = selectedDurationMinutes == minutes
+                btn.background = if (isSelected) {
+                    roundedRect(palette.accent, dp(20))
+                } else {
+                    roundedRect(palette.surfaceCard, dp(20), palette.border)
+                }
+                btn.setTextColor(if (isSelected) palette.accentOn else palette.textPrimary)
+                btn.typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+        }
+
+        val durationRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+
+        (1..5).forEachIndexed { index, minutes ->
+            val pillBtn = Button(context).apply {
+                text = "$minutes mnt"
                 isAllCaps = false
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(palette.textPrimary)
-                background = roundedRect(palette.surfaceCard, dp(12), palette.border)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = roundedRect(palette.surfaceCard, dp(20), palette.border)
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                minWidth = 0
+                minimumWidth = 0
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
                 ).apply {
-                    topMargin = dp(6)
+                    if (index > 0) marginStart = dp(6)
                 }
                 setOnClickListener {
-                    selectedQuickReason = if (selectedQuickReason == label) "" else label
+                    selectedDurationMinutes = minutes
                     errorLabel.visibility = View.GONE
-                    updateQuickButtonStyles()
+                    updateDurationPillStyles()
                 }
             }
-            quickButtons.add(quickBtn)
-            reasonsContainer.addView(quickBtn)
+            durationButtons.add(minutes to pillBtn)
+            durationRow.addView(pillBtn)
         }
 
         val actionsRow = LinearLayout(context).apply {
@@ -594,7 +660,7 @@ class BlockOverlayManager(
         }
 
         val confirmBtn = Button(context).apply {
-            text = "Buka Kunci"
+            text = "Mulai Jeda Darurat"
             isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -607,19 +673,29 @@ class BlockOverlayManager(
                 marginStart = dp(10)
             }
             setOnClickListener {
-                val typed = reasonInput.text.toString().trim()
-                val finalReason = when {
-                    typed.length >= 3 -> typed
-                    selectedQuickReason.isNotEmpty() -> selectedQuickReason
-                    else -> ""
-                }
-                if (finalReason.isEmpty()) {
+                val validation = EmergencyReasonValidator.validate(reasonInput.text?.toString() ?: "")
+                if (!validation.isValid) {
+                    errorLabel.text = validation.errorMessage ?: "Alasan darurat belum valid."
                     errorLabel.visibility = View.VISIBLE
                     return@setOnClickListener
                 }
+                val selectedMinutes = selectedDurationMinutes
+                if (selectedMinutes == null) {
+                    errorLabel.text = "Pilih durasi jeda darurat terlebih dahulu (1-5 menit)."
+                    errorLabel.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+
+                val now = System.currentTimeMillis()
+                val pauseUntil = minOf(now + selectedMinutes * 60_000L, endTimeMillis)
+                hasUsedEmergencyPause = true
+                isInEmergencyPause = true
+                emergencyPauseUntilMillis = pauseUntil
+
+                backdrop.visibility = View.GONE
                 hideKeyboard(reasonInput)
-                dismiss()
-                onEmergencyUnlock(finalReason)
+                onEmergencyPauseStarted(validation.normalizedReason, selectedMinutes, pauseUntil)
+                syncAttachmentWithCallOrPause(now)
             }
         }
 
@@ -628,12 +704,16 @@ class BlockOverlayManager(
 
         card.addView(headerTitle)
         card.addView(headerBody)
-        card.addView(reasonsContainer)
         card.addView(reasonInput)
+        card.addView(counterLabel)
+        card.addView(durationLabel)
+        card.addView(durationRow)
         card.addView(errorLabel)
         card.addView(actionsRow)
 
-        backdrop.addView(card)
+        dialogCenter.addView(card)
+        dialogScroll.addView(dialogCenter)
+        backdrop.addView(dialogScroll)
         return backdrop
     }
 
@@ -753,9 +833,5 @@ class BlockOverlayManager(
             }
             return super.dispatchKeyEvent(event)
         }
-    }
-
-    companion object {
-        private const val SHORT_PAUSE_MILLIS = 60_000L
     }
 }
